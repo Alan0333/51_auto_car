@@ -1,1 +1,0 @@
-"demo.c" OPTIMIZE (8,SPEED) BROWSE DEBUG OBJECTEXTEND PRINT(.\Listings\demo.lst) TABS (2) OBJECT(.\Objects\demo.obj)
