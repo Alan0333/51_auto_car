@@ -1,0 +1,41 @@
+C51 COMPILER V9.60.7.0   DELAY                                                             12/10/2026 09:02:45 PAGE 1   
+
+
+C51 COMPILER V9.60.7.0, COMPILATION OF MODULE DELAY
+OBJECT MODULE PLACED IN .\Objects\delay.obj
+COMPILER INVOKED BY: E:\keli c51\C51\BIN\C51.EXE delay.c OPTIMIZE(8,SPEED) BROWSE DEBUG OBJECTEXTEND PRINT(.\Listings\de
+                    -lay.lst) TABS(2) OBJECT(.\Objects\delay.obj)
+
+line level    source
+
+   1          #include "delay.h"
+   2          #include "timer.h"
+   3          
+   4          /* 基于 Timer0 的毫秒延时（必须在 timer0_init() 之后调用）。
+   5           * 电机测试 T1~T4 会用到；不要在上电初始化之前调用，否则会死等。
+   6           */
+   7          void delay_ms(u16 ms)
+   8          {
+   9   1          u16 start;
+  10   1      
+  11   1          start = timer_millis();
+  12   1      
+  13   1          while ((u16)(timer_millis() - start) < ms)
+  14   1          {
+  15   2              ;
+  16   2          }
+  17   1      }
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =     33    ----
+   CONSTANT SIZE    =   ----    ----
+   XDATA SIZE       =   ----    ----
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =   ----       4
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)

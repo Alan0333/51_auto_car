@@ -1,0 +1,209 @@
+C51 COMPILER V9.60.7.0   DEMO                                                              12/11/2026 08:50:47 PAGE 1   
+
+
+C51 COMPILER V9.60.7.0, COMPILATION OF MODULE DEMO
+OBJECT MODULE PLACED IN .\Objects\demo.obj
+COMPILER INVOKED BY: E:\keli c51\C51\BIN\C51.EXE demo.c OPTIMIZE(8,SPEED) BROWSE DEBUG OBJECTEXTEND PRINT(.\Listings\dem
+                    -o.lst) TABS(2) OBJECT(.\Objects\demo.obj)
+
+line level    source
+
+   1          #include "demo.h"
+   2          #include "car.h"
+   3          #include "timer.h"
+   4          #include "config.h"
+   5          #include "sensor.h"
+   6          
+   7          /* 等待 ms 毫秒，同时刷新 PWM；K5 按下返回 0。 */
+   8          static u8 demo_wait(u16 ms)
+   9          {
+  10   1          u16 t;
+  11   1      
+  12   1          t = timer_millis();
+  13   1          while ((u16)(timer_millis() - t) < ms)
+  14   1          {
+  15   2              car_update();
+  16   2      
+  17   2              if (sensor_edge() || sensor_obstacle())
+  18   2              {
+  19   3                  car_hard_stop();
+  20   3                  return 0;
+  21   3              }
+  22   2          }
+  23   1          return 1;
+  24   1      }
+  25          
+  26          #define ACT_F    1
+  27          #define ACT_B    2
+  28          #define ACT_SR   3
+  29          #define ACT_SL   4
+  30          #define ACT_STL  5
+  31          #define ACT_STR  6
+  32          #define ACT_DFL  7
+  33          #define ACT_DFR  8
+  34          #define ACT_DBL  9
+  35          #define ACT_DBR  10
+  36          
+  37          static u8 demo_do(u8 act, u16 ms)
+  38          {
+  39   1          switch (act)
+  40   1          {
+  41   2              case ACT_F:   car_forward(DEMO_SPEED);          break;
+  42   2              case ACT_B:   car_backward(DEMO_SPEED);         break;
+  43   2              case ACT_SR:  car_spin_right(DEMO_TURN_SPEED);  break;
+  44   2              case ACT_SL:  car_spin_left(DEMO_TURN_SPEED);   break;
+  45   2              case ACT_STL: car_strafe_left(DEMO_SPEED);      break;
+  46   2              case ACT_STR: car_strafe_right(DEMO_SPEED);     break;
+  47   2              case ACT_DFL: car_diag_fl(DEMO_SPEED);          break;
+  48   2              case ACT_DFR: car_diag_fr(DEMO_SPEED);          break;
+  49   2              case ACT_DBL: car_diag_bl(DEMO_SPEED);          break;
+  50   2              case ACT_DBR: car_diag_br(DEMO_SPEED);          break;
+  51   2              default:      car_stop();                       break;
+  52   2          }
+  53   1      
+  54   1          if (!demo_wait(ms))
+C51 COMPILER V9.60.7.0   DEMO                                                              12/11/2026 08:50:47 PAGE 2   
+
+  55   1          {
+  56   2              return 0;
+  57   2          }
+  58   1      
+  59   1          car_stop();
+  60   1          return demo_wait(DEMO_STOP_MS);
+  61   1      }
+  62          
+  63          /* 45 度星形 + 花式往返（定时近似）：
+  64           *
+  65           * 去程：前进 -> 原地右转 90 -> 原地左转 90（回头再转回）
+  66           *       -> 前进 -> 左前斜行 -> 右前斜行（蟹行，横向抵消）
+  67           *       -> 前进 -> 左平移 -> 右平移（抵消）
+  68           *       -> 原地右转 180 -> 原地左转 180（远端掉头再转回）
+  69           * 回程：把去程的位移动作倒序、反向做一遍，原路回原点。
+  70           *
+  71           * 净效果：沿当前 45 度方向出去，回到原点；中途有原地转、斜行、平移。
+  72           * 8 个 45 度方向一圈，然后重复。K5 退出，或断电。
+  73           */
+  74          void demo_run(void)
+  75          {
+  76   1          u8 ray;
+  77   1      
+  78   1          car_hard_stop();
+  79   1      
+  80   1          if (!demo_wait(DEMO_START_DELAY_MS))
+  81   1          {
+  82   2              return;
+  83   2          }
+  84   1      
+  85   1          while (1)
+  86   1          {
+  87   2              for (ray = 0; ray < DEMO_STAR_RAYS; ray++)
+  88   2              {
+  89   3                  /* 转到当前 45 度方向 */
+  90   3                  car_spin_right(DEMO_TURN_SPEED);
+  91   3                  if (!demo_wait(DEMO_SPIN45_MS)) goto demo_exit;
+  92   3                  car_stop();
+  93   3                  if (!demo_wait(DEMO_STOP_MS)) goto demo_exit;
+  94   3      
+  95   3                  /* 出发前原地 360 度转体，奇偶射线方向交替 */
+  96   3                  if (ray & 1)
+  97   3                  {
+  98   4                      car_spin_left(DEMO_TURN_SPEED);
+  99   4                  }
+ 100   3                  else
+ 101   3                  {
+ 102   4                      car_spin_right(DEMO_TURN_SPEED);
+ 103   4                  }
+ 104   3                  if (!demo_wait(DEMO_SPIN360_MS)) goto demo_exit;
+ 105   3                  car_stop();
+ 106   3                  if (!demo_wait(DEMO_STOP_MS)) goto demo_exit;
+ 107   3      
+ 108   3                  /* 去程 */
+ 109   3                  if (!demo_do(ACT_F,   DEMO_LEG_MS))    goto demo_exit;
+ 110   3      
+ 111   3                  /* 90 度回头再转回，方向按射线交替 */
+ 112   3                  if (ray & 1)
+ 113   3                  {
+ 114   4                      if (!demo_do(ACT_SL, DEMO_SPIN90_MS)) goto demo_exit;
+ 115   4                      if (!demo_do(ACT_SR, DEMO_SPIN90_MS)) goto demo_exit;
+ 116   4                  }
+C51 COMPILER V9.60.7.0   DEMO                                                              12/11/2026 08:50:47 PAGE 3   
+
+ 117   3                  else
+ 118   3                  {
+ 119   4                      if (!demo_do(ACT_SR, DEMO_SPIN90_MS)) goto demo_exit;
+ 120   4                      if (!demo_do(ACT_SL, DEMO_SPIN90_MS)) goto demo_exit;
+ 121   4                  }
+ 122   3      
+ 123   3                  if (!demo_do(ACT_F,   DEMO_LEG_MS))    goto demo_exit;
+ 124   3                  if (!demo_do(ACT_DFL, DEMO_DIAG_MS))   goto demo_exit;
+ 125   3                  if (!demo_do(ACT_DFR, DEMO_DIAG_MS))   goto demo_exit;
+ 126   3                  if (!demo_do(ACT_F,   DEMO_LEG_MS))    goto demo_exit;
+ 127   3      
+ 128   3                  /* 左右连续扫动 */
+ 129   3                  if (!demo_do(ACT_STL, DEMO_STRAFE_MS)) goto demo_exit;
+ 130   3                  if (!demo_do(ACT_STR, DEMO_STRAFE_MS)) goto demo_exit;
+ 131   3                  if (!demo_do(ACT_STL, DEMO_STRAFE_MS)) goto demo_exit;
+ 132   3                  if (!demo_do(ACT_STR, DEMO_STRAFE_MS)) goto demo_exit;
+ 133   3      
+ 134   3                  /* 远端小正方形：前进 -> 平移 -> 后退 -> 平移，回到同一点。
+ 135   3                   * 奇偶射线换顺/逆时针，看起来更花。
+ 136   3                   */
+ 137   3                  if (ray & 1)
+ 138   3                  {
+ 139   4                      if (!demo_do(ACT_F,   DEMO_SQUARE_MS)) goto demo_exit;
+ 140   4                      if (!demo_do(ACT_STL, DEMO_SQUARE_MS)) goto demo_exit;
+ 141   4                      if (!demo_do(ACT_B,   DEMO_SQUARE_MS)) goto demo_exit;
+ 142   4                      if (!demo_do(ACT_STR, DEMO_SQUARE_MS)) goto demo_exit;
+ 143   4                  }
+ 144   3                  else
+ 145   3                  {
+ 146   4                      if (!demo_do(ACT_F,   DEMO_SQUARE_MS)) goto demo_exit;
+ 147   4                      if (!demo_do(ACT_STR, DEMO_SQUARE_MS)) goto demo_exit;
+ 148   4                      if (!demo_do(ACT_B,   DEMO_SQUARE_MS)) goto demo_exit;
+ 149   4                      if (!demo_do(ACT_STL, DEMO_SQUARE_MS)) goto demo_exit;
+ 150   4                  }
+ 151   3      
+ 152   3                  /* 远端 180 度掉头再转回，方向交替 */
+ 153   3                  if (ray & 1)
+ 154   3                  {
+ 155   4                      if (!demo_do(ACT_SL, DEMO_SPIN180_MS)) goto demo_exit;
+ 156   4                      if (!demo_do(ACT_SR, DEMO_SPIN180_MS)) goto demo_exit;
+ 157   4                  }
+ 158   3                  else
+ 159   3                  {
+ 160   4                      if (!demo_do(ACT_SR, DEMO_SPIN180_MS)) goto demo_exit;
+ 161   4                      if (!demo_do(ACT_SL, DEMO_SPIN180_MS)) goto demo_exit;
+ 162   4                  }
+ 163   3      
+ 164   3                  /* 回程：位移动作倒序 + 反向 */
+ 165   3                  if (!demo_do(ACT_B,   DEMO_LEG_MS))    goto demo_exit;
+ 166   3                  if (!demo_do(ACT_STL, DEMO_STRAFE_MS)) goto demo_exit;
+ 167   3                  if (!demo_do(ACT_STR, DEMO_STRAFE_MS)) goto demo_exit;
+ 168   3                  if (!demo_do(ACT_STL, DEMO_STRAFE_MS)) goto demo_exit;
+ 169   3                  if (!demo_do(ACT_STR, DEMO_STRAFE_MS)) goto demo_exit;
+ 170   3                  if (!demo_do(ACT_B,   DEMO_LEG_MS))    goto demo_exit;
+ 171   3                  if (!demo_do(ACT_DBL, DEMO_DIAG_MS))   goto demo_exit;
+ 172   3                  if (!demo_do(ACT_DBR, DEMO_DIAG_MS))   goto demo_exit;
+ 173   3                  if (!demo_do(ACT_B,   DEMO_LEG_MS))    goto demo_exit;
+ 174   3              }
+ 175   2          }
+ 176   1      
+ 177   1      demo_exit:
+ 178   1          car_hard_stop();
+C51 COMPILER V9.60.7.0   DEMO                                                              12/11/2026 08:50:47 PAGE 4   
+
+ 179   1      }
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =    788    ----
+   CONSTANT SIZE    =   ----    ----
+   XDATA SIZE       =   ----    ----
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =   ----       7
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)

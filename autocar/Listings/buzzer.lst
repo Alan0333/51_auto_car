@@ -1,0 +1,274 @@
+C51 COMPILER V9.60.7.0   BUZZER                                                            12/11/2026 08:50:47 PAGE 1   
+
+
+C51 COMPILER V9.60.7.0, COMPILATION OF MODULE BUZZER
+OBJECT MODULE PLACED IN .\Objects\buzzer.obj
+COMPILER INVOKED BY: E:\keli c51\C51\BIN\C51.EXE buzzer.c OPTIMIZE(8,SPEED) BROWSE DEBUG OBJECTEXTEND PRINT(.\Listings\b
+                    -uzzer.lst) TABS(2) OBJECT(.\Objects\buzzer.obj)
+
+line level    source
+
+   1          #include "buzzer.h"
+   2          #include "config.h"
+   3          #include "delay.h"
+   4          
+   5          /* ============================================================
+   6           * 蜂鸣器：J7 -> P2.5，三极管驱动，Timer2 出方波
+   7           *
+   8           * 音准取自教程例程：T[49] 是 12MHz 下 C4 起、按半音递增的
+   9           * 定时器初值。本板 11.0592MHz，先按频率换算成 Timer2 的重装值，
+  10           * 这样每个音的音高和例程完全一致（不是简单照抄）。
+  11           *
+  12           * 中断里必须用整口异或翻转（P2 ^= 0x20），
+  13           * 不能写 BUZ = !BUZ —— 那会先读引脚，被基极拉住读回 0。
+  14           * ============================================================ */
+  15          
+  16          sbit BUZ  = P2^5;
+  17          
+  18          #define BUZ_ON 1
+  19          
+  20          /* C4 起 48 个半音，Timer2 重装值（11.0592MHz） */
+  21          static u16 code note_t[49] = {
+  22              0x0000,  /* 0 */
+  23              0xFC90, 0xFCC0, 0xFCF0, 0xFD1A, /* 1~4 */
+  24              0xFD46, 0xFD6B, 0xFD92, 0xFDB4, /* 5~8 */
+  25              0xFDD4, 0xFDF4, 0xFE12, 0xFE2D, /* 9~12 */
+  26              0xFE47, 0xFE60, 0xFE77, 0xFE8D, /* 13~16 */
+  27              0xFEA2, 0xFEB6, 0xFEC8, 0xFEDA, /* 17~20 */
+  28              0xFEEA, 0xFEFA, 0xFF08, 0xFF16, /* 21~24 */
+  29              0xFF24, 0xFF30, 0xFF3B, 0xFF46, /* 25~28 */
+  30              0xFF51, 0xFF5A, 0xFF64, 0xFF6C, /* 29~32 */
+  31              0xFF76, 0xFF7C, 0xFF84, 0xFF8B, /* 33~36 */
+  32              0xFF92, 0xFF98, 0xFF9E, 0xFFA3, /* 37~40 */
+  33              0xFFA8, 0xFFAD, 0xFFB2, 0xFFB6, /* 41~44 */
+  34              0xFFBA, 0xFFBE, 0xFFC2, 0xFFC6, /* 45~48 */
+  35          };
+  36          
+  37          /* 曲谱：{音高索引, 时长}，时长 1 单位 = 130ms */
+  38          static u8 code music[][2] = {
+  39              /* 我从山中来，带着兰花草：6 3 3 3 3.2 | 1.2 1 7 6 */
+  40              {22,4},{17,4},{17,4},{17,4},{17,6},{15,2},
+  41              {13,6},{15,2},{13,4},{12,4},{10,8},
+  42              /* 种在小园中，希望花开早：6 6 6 6 6.5 | 3 5 5 #4 3 */
+  43              {22,4},{22,4},{22,4},{22,4},{22,6},{20,2},
+  44              {17,4},{20,4},{20,4},{19,4},{17,8},
+  45              /* 一日看三回，看得花时过：3 6 6 5 3.2 | 3 1 1 7 6.3 */
+  46              {17,4},{22,4},{22,4},{20,4},{17,6},{15,2},
+  47              {17,4},{13,4},{13,4},{12,4},{10,6},{17,2},
+  48              /* 兰花却依然：2.1 7 5 6 */
+  49              {15,6},{13,2},{12,4},{8,4},{10,8},
+  50              {0,4},
+  51              {0xFF,0xFF}
+  52          };
+  53          
+  54          /* 倒车：《The Way I Still Love You》片段（光遇数字谱：7 7 1 5 6 | 7 5 6 2 5 | 7 5 7 5 6 | 7 5 5 5 6 | 7 5
+C51 COMPILER V9.60.7.0   BUZZER                                                            12/11/2026 08:50:47 PAGE 2   
+
+             - 3 6）
+  55           * 1=C5：1=13 2=15 3=17 5=20 6=22 7=24
+  56           */
+  57          static u8 code rev_tab[][2] = {
+  58              {24,2},{24,2},{13,2},{20,2},{22,4},
+  59              {24,2},{20,2},{22,2},{15,2},{20,4},
+  60              {24,2},{20,2},{24,2},{20,2},{22,4},
+  61              {24,2},{20,2},{20,2},{20,2},{22,4},
+  62              {24,4},{20,4},{17,4},{22,8},
+  63              {0,10},
+  64              {0xFF,0xFF}
+  65          };
+  66          
+  67          #define UNIT  8                     /* 1 个时长单位 = 8 × 10ms（越快越小） */
+  68          #define GAP  5                      /* 同音重复之间停 50ms */
+  69          
+  70          static u8 song_now;
+  71          static u8 mus_idx;
+  72          static u8 left;
+  73          static u8 pause_left;
+  74          static u8 pause_after;
+  75          static u8 rev_idx;
+  76          static u8 tone_on;
+  77          
+  78          void timer2_isr(void) interrupt 5
+  79          {
+  80   1          TF2 = 0;
+  81   1          if (!tone_on)
+  82   1          {
+  83   2              return;
+  84   2          }
+  85   1          P2 = (u8)(P2 ^ 0x20);           /* P2.5 */
+  86   1      }
+  87          
+  88          static void tone_start(u16 reload)
+  89          {
+  90   1          TR2     = 0;
+  91   1          RCAP2H  = (u8)(reload >> 8);
+  92   1          RCAP2L  = (u8)reload;
+  93   1          TH2     = RCAP2H;
+  94   1          TL2     = RCAP2L;
+  95   1          TF2     = 0;
+  96   1          ET2     = 1;
+  97   1          TR2     = 1;
+  98   1          tone_on = 1;
+  99   1      }
+ 100          
+ 101          static void tone_stop(void)
+ 102          {
+ 103   1          tone_on = 0;
+ 104   1          TR2     = 0;
+ 105   1          ET2     = 0;
+ 106   1          P2      = (u8)(P2 & 0xDF);
+ 107   1      }
+ 108          
+ 109          void buzzer_init(void)
+ 110          {
+ 111   1          TR2 = 0;
+ 112   1          ET2 = 0;
+ 113   1          TF2 = 0;
+ 114   1          P2  = (u8)(P2 & 0xDF);
+ 115   1      
+C51 COMPILER V9.60.7.0   BUZZER                                                            12/11/2026 08:50:47 PAGE 3   
+
+ 116   1          song_now    = SONG_STOP;
+ 117   1          mus_idx     = 0;
+ 118   1          left        = 0;
+ 119   1          pause_left  = 0;
+ 120   1          pause_after = 0;
+ 121   1          rev_idx     = 0;
+ 122   1          tone_on     = 0;
+ 123   1      }
+ 124          
+ 125          void buzzer_play(u8 song)
+ 126          {
+ 127   1          if (song == song_now)
+ 128   1          {
+ 129   2              return;
+ 130   2          }
+ 131   1          song_now    = song;
+ 132   1          mus_idx     = 0;
+ 133   1          rev_idx     = 0;
+ 134   1          left        = 0;
+ 135   1          pause_left  = 0;
+ 136   1          pause_after = 0;
+ 137   1      
+ 138   1          if (song == SONG_STOP)
+ 139   1          {
+ 140   2              tone_stop();
+ 141   2          }
+ 142   1      }
+ 143          
+ 144          /* 每 10ms 一步 */
+ 145          void buzzer_tick(void)
+ 146          {
+ 147   1          u8 m;
+ 148   1          u8 n;
+ 149   1      
+ 150   1          if (song_now == SONG_STOP)
+ 151   1          {
+ 152   2              return;
+ 153   2          }
+ 154   1      
+ 155   1          if (song_now == SONG_REV)
+ 156   1          {
+ 157   2              if (left)
+ 158   2              {
+ 159   3                  left--;
+ 160   3                  return;
+ 161   3              }
+ 162   2              m = rev_tab[rev_idx][0];
+ 163   2              n = rev_tab[rev_idx][1];
+ 164   2              if (m == 0xFF)
+ 165   2              {
+ 166   3                  rev_idx = 0;
+ 167   3                  m = rev_tab[0][0];
+ 168   3                  n = rev_tab[0][1];
+ 169   3              }
+ 170   2              rev_idx++;
+ 171   2              left = (u8)(n * UNIT);
+ 172   2              if (m == 0)
+ 173   2              {
+ 174   3                  tone_stop();
+ 175   3              }
+ 176   2              else
+ 177   2              {
+C51 COMPILER V9.60.7.0   BUZZER                                                            12/11/2026 08:50:47 PAGE 4   
+
+ 178   3                  tone_start(note_t[m]);
+ 179   3              }
+ 180   2              return;
+ 181   2          }
+ 182   1      
+ 183   1          /* 前进：兰花草 */
+ 184   1          if (left)
+ 185   1          {
+ 186   2              left--;
+ 187   2              if (left == 0 && pause_after)
+ 188   2              {
+ 189   3                  tone_stop();
+ 190   3                  pause_after = 0;
+ 191   3                  pause_left  = GAP;
+ 192   3              }
+ 193   2              return;
+ 194   2          }
+ 195   1      
+ 196   1          if (pause_left)
+ 197   1          {
+ 198   2              pause_left--;
+ 199   2              return;
+ 200   2          }
+ 201   1      
+ 202   1          m = music[mus_idx][0];
+ 203   1          n = music[mus_idx][1];
+ 204   1      
+ 205   1          if (m == 0xFF)
+ 206   1          {
+ 207   2              mus_idx = 0;
+ 208   2              m = music[0][0];
+ 209   2              n = music[0][1];
+ 210   2          }
+ 211   1      
+ 212   1          mus_idx++;
+ 213   1          left = (u8)(n * UNIT);
+ 214   1      
+ 215   1          if (m == 0)
+ 216   1          {
+ 217   2              tone_stop();
+ 218   2              return;
+ 219   2          }
+ 220   1      
+ 221   1          tone_start(note_t[m]);
+ 222   1      
+ 223   1          if (music[mus_idx][0] == m)
+ 224   1          {
+ 225   2              pause_after = 1;            /* 同音重复，结束时停一下 */
+ 226   2          }
+ 227   1      }
+ 228          
+ 229          /* 上电放一段（约 4.5 秒），确认旋律 */
+ 230          void buzzer_boottest(void)
+ 231          {
+ 232   1          u16 t;
+ 233   1      
+ 234   1          buzzer_play(SONG_FWD);
+ 235   1          for (t = 0; t < 1000; t++)
+ 236   1          {
+ 237   2              buzzer_tick();
+ 238   2              delay_ms(10);
+ 239   2          }
+C51 COMPILER V9.60.7.0   BUZZER                                                            12/11/2026 08:50:47 PAGE 5   
+
+ 240   1          buzzer_play(SONG_STOP);
+ 241   1      }
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =    384    ----
+   CONSTANT SIZE    =    232    ----
+   XDATA SIZE       =   ----    ----
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =      7       2
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =   ----    ----
+END OF MODULE INFORMATION.
+
+
+C51 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)
